@@ -1,0 +1,24 @@
+# PAE MCP 能力清单
+
+客户端可以通过 `tools/list` 查看参数。返回 HTML 资源的工具会在结果中提供 `artifact.uri`，可用 `resources/read` 获取页面。相同的分析页也可以从本服务的 `/workbench` 打开。
+
+| 能力 | MCP 工具 | 本地输入 |
+| --- | --- | --- |
+| 工作台 | `get_workbench`、`list_data_groups` | 可选数据根，用于管理数据组 |
+| AI 负载分析 | `get_workload_analyzer`、`get_overview`、`list_cards`、`get_hot_ops` 等 | Profiling 目录、CSV 或 ZIP |
+| 显存计算 | `get_memory_calculator`、`get_memory_context`、`estimate_memory` | 显式计算参数，或数据组中的 Profiling、服务日志和显存配置 |
+| 调度仿真 | `get_scheduler_simulator`、`get_scheduler_context`、`simulate_scheduler` | aisbench 请求分布，服务化日志和实测结果可选 |
+| Host 分析 | `get_host_analyzer`、`get_host_context` | ftrace、perf script、Chrome Trace、CSV 或 XLSX |
+| 模型结构分析 | `get_model_structure` | 模型和版本 |
+| 服务化日志 | `get_servicelog_context` | 混部日志，或 P 和 D 两份日志 |
+| 社区日报 | `search_community_prs` | 数据组或服务级快照，可选日报服务地址 |
+| 使用说明和案例 | `get_usage_guide` | 内置页面及图片 |
+| 技能 | `list_skills`、`activate_skill`、`read_skill_file`、`skill_detect` | 内置技能目录，可选当前数据组 |
+
+## 选择数据组
+
+用 `list_data_groups` 查看组及挂载情况。支持 `group` 的分析工具以显式参数为准。未指定时，可以在启动时用 `PAE_MCP_GROUP` 选择默认组。部分页面也提供直接导入文件的入口。
+
+## 可选网页联动
+
+配置 `PAE_MCP_WEB_URL` 后，可以用 `pair_web_session` 配对已有 PAE 网页，再调用 `get_web_context`、`get_workbench_mounts` 查询网页状态。需要联动选择本地数据组时用 `bind_web_group`。定位或把参数应用到网页时，调用 `locate_web`、`apply_scheduler_params` 或 `apply_memory_params`。工作台内置的交互页、`simulate_scheduler` 和 `estimate_memory` 直接在 MCP 服务中运行。

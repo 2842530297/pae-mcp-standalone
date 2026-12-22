@@ -1,0 +1,24 @@
+{
+  "name": "pae-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "独立运行的 PAE 分析工作台和 Streamable HTTP MCP 服务",
+  "type": "module",
+  "bin": {
+    "pae-mcp-http": "bin/pae-mcp-http.js"
+  },
+  "scripts": {
+    "start": "node bin/pae-mcp-http.js",
+    "start:http": "node bin/pae-mcp-http.js",
+    "test": "node --test test/*.test.mjs",
+    "test:http": "node --test test/http.test.mjs",
+    "test:web-memory": "node --test test/web-memory.test.mjs",
+    "lint": "node scripts/lint.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}
