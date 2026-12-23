@@ -29,6 +29,11 @@ register({
   inputSchema: object({}),
 });
 register({
+  name: "get_workbench_context",
+  description: "读取独立 MCP 工作台当前页面、数据组、实时参数、选择和结果。用户说这个页面、当前 TP 或刚改的参数时先调用。多标签页时读取最近使用的可见工作台，也可传 tab_id。无需浏览器控制或原平台配对。",
+  inputSchema: object({ tab_id: { type: "string", pattern: "^[a-f0-9]{32}$" } }),
+});
+register({
   name: "manage_workbench",
   description: "管理独立工作台。create 新建并选中，select 切换，rename 改显示名，archive 归档，restore 恢复，mount 挂载组内相对路径，unmount 解除挂载。保留源文件。",
   inputSchema: object({
@@ -127,7 +132,7 @@ for (const item of profiling) register(item);
 
 register({
   name: "get_memory_context",
-  description: "读取显存计算的当前状态：网页显存计算页实时参数与已算出的 result（gib / pool / concurrency 及来源），以及 Profiling / 服务日志预填参数。问当前显存并发、或刚改显存参数后，先调用本工具读已有 result；只有参数变化或没有现成结果时才用 estimate_memory 做 what-if。",
+  description: "读取显存计算的当前状态：独立 MCP 工作台或配对网页显存页的实时参数与已算出的 result（gib / pool / concurrency 及来源），以及 Profiling / 服务日志预填参数。问当前显存并发、或刚改显存参数后，先调用本工具读已有 result；只有参数变化或没有现成结果时才用 estimate_memory 做 what-if。",
   inputSchema: object({ group: GROUP }),
 });
 
@@ -201,7 +206,7 @@ register({
 
 register({
   name: "get_scheduler_context",
-  description: "读取调度仿真的当前状态：数据集、pdMode、精度档、服务化参数、最近一次仿真指标；不算新的 what-if。",
+  description: "读取独立工作台调度页的当前参数和结果，或读取指定组的仿真基线。",
   inputSchema: object({ group: GROUP }),
 });
 
@@ -221,6 +226,18 @@ register({
     clientC: { type: "integer", minimum: 1, maximum: 100000 },
     max_concurrency: { type: "integer", minimum: 1, maximum: 100000 },
     policy: { type: "string", enum: ["fcfs", "srf"] },
+  }),
+});
+
+register({
+  name: "optimize_scheduler",
+  description: "一次完成独立 MCP 工作台的 TPOT 或 TTFT 调优。固定当前组的请求负载和 KV 容量，比较批宽、批 token 预算和策略，返回基线、最佳结果、TTFT 与吞吐。用户要求调整参数时传 apply:true，直接应用到本组调度仿真页；只比较时省略 apply。无需网页配对。",
+  inputSchema: object({
+    group: GROUP,
+    objective: { type: "string", enum: ["tpot", "ttft"], description: "优先降低的平均时延，默认 tpot" },
+    apply: { type: "boolean", description: "将改进方案应用到独立调度仿真页" },
+    min_throughput_ratio: { type: "number", minimum: 0, maximum: 1, description: "保留基线吞吐的最低比例，可选" },
+    max_ttft_ratio: { type: "number", minimum: 1, maximum: 1000, description: "允许的平均 TTFT 相对基线的最大倍数，可选" },
   }),
 });
 
@@ -365,7 +382,7 @@ const APPLY_WAIT = { type: "integer", minimum: 50, maximum: 15000, description: 
 
 register({
   name: "apply_scheduler_params",
-  description: "把调度参数应用到网页调度仿真页：写入准确值（不被滑块步长舍入）、触发网页重新仿真，并返回回执（实际应用参数、完成请求数 done、抢占数 preempts、带单位 s 的 TTFT/TPOT 均值与尾延迟 p50/p90/p99）。预试算用 simulate_scheduler（不碰表单）；本工具是正式应用，仅当网页当前在调度仿真页且数据组未切换时生效。可覆盖 mnbt、mns、mml、kv_tokens、block_size、chunked、long_th、policy、srf_th、long_max_wait_ms、prefix_cache、prefix_hit、mode、rate、client_c、req_num、pd_mode、p_parallel、d_parallel。",
+  description: "把调度参数应用到网页调度仿真页：写入准确值（不被滑块步长舍入）、触发网页重新仿真，并返回回执（实际应用参数、完成请求数 done、抢占数 preempts、带单位 s 的 TTFT/TPOT 均值与尾延迟 p50/p90/p99）。预试算用 simulate_scheduler（不碰表单）；本工具是正式应用：未配置网页联动时直接写入独立工作台（/workbench）当前标签页的调度仿真页，无需配对码；配置了网页联动时写入已配对的平台页面。两者都要求页面当前在调度仿真页且数据组未切换。可覆盖 mnbt、mns、mml、kv_tokens、block_size、chunked、long_th、policy、srf_th、long_max_wait_ms、prefix_cache、prefix_hit、mode、rate、client_c、req_num、pd_mode、p_parallel、d_parallel。",
   inputSchema: object({
     mnbt: { type: "integer", minimum: 16, maximum: 10000000 },
     mns: { type: "integer", minimum: 1, maximum: 100000 },
@@ -395,7 +412,7 @@ register({
 
 register({
   name: "apply_memory_params",
-  description: "把显存参数应用到网页显存计算页：写入准确值、触发页面重算，并返回回执（页面 result：gib / pool / concurrency）。预试算用 estimate_memory（不碰表单）；本工具是正式应用，仅当网页当前在显存计算页且数据组未切换时生效。可覆盖 model、quantization、device_type、num_npus、tp、input_len、output_len。",
+  description: "把显存参数应用到网页显存计算页：写入准确值、触发页面重算，并返回回执（页面 result：gib / pool / concurrency）。预试算用 estimate_memory（不碰表单）；本工具是正式应用：未配置网页联动时直接写入独立工作台（/workbench）当前标签页的显存计算页，无需配对码；配置了网页联动时写入已配对的平台页面。两者都要求页面当前在显存计算页且数据组未切换。可覆盖 model、quantization、device_type、num_npus、tp、input_len、output_len。",
   inputSchema: object({
     model: { type: "string", minLength: 1, maxLength: 128 },
     quantization: { type: "string", enum: ["bf16", "w8a8", "w4a8", "fp8", "fp4"] },

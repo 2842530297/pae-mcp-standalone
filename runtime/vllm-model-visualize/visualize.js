@@ -931,6 +931,18 @@
     });
   }
 
+  window.paePageContext = function () {
+    const resolved = current();
+    if (!resolved?.graph) return { ready: false };
+    const module = resolved.graph.modules[state.end || state.module];
+    const node = state.node ? findNode(module, state.node) : null;
+    return { ready: true, params: {
+      model: resolved.family.label, model_id: state.modelId, version: state.versionId,
+      section: sectionAt(resolved.graph)?.title,
+      module: module?.name || state.module, operator: node?.name,
+    } };
+  };
+
   document.addEventListener('DOMContentLoaded', function () {
     fillSelects();
     bind();

@@ -181,7 +181,7 @@ export async function parseSchedulerStats(loaded, entry) {
   return loadSchedulerParser().parseAisbenchText(await readStatsText(loaded, entry));
 }
 
-export async function buildSchedulerState(loaded, overrides = {}) {
+export async function prepareScheduler(loaded) {
   const bundle = await loadServiceLogBundle(loaded);
   const section = loaded.manifest.serviceLog;
   const hasPlotSpec = Boolean(section && typeof section === "object" && section.plot);
@@ -223,7 +223,7 @@ export async function buildSchedulerState(loaded, overrides = {}) {
   if (!section || !hasPlotSpec) {
     baseState.error = "当前数据组未挂载请求分布图";
     baseState.precision.devicePhases = await devicePhasesFor(loaded);
-    return baseState;
+    return { state: baseState };
   }
   let ds;
   try {
@@ -232,7 +232,7 @@ export async function buildSchedulerState(loaded, overrides = {}) {
     baseState.error = error instanceof ToolError ? error.message : "请求分布图解析失败";
     baseState.warnings.push(baseState.error);
     baseState.precision.devicePhases = await devicePhasesFor(loaded);
-    return baseState;
+    return { state: baseState };
   }
   baseState.mounted.plot = true;
   baseState.dataset = section.plot && typeof section.plot === "object" && section.plot.name
@@ -247,7 +247,7 @@ export async function buildSchedulerState(loaded, overrides = {}) {
   if (!cal0) {
     baseState.error = "请求分布图没有可用的请求数据";
     baseState.precision.devicePhases = await devicePhasesFor(loaded);
-    return baseState;
+    return { state: baseState };
   }
   let params = suggestParams(cal0, pdMode);
   const logFound = {};
@@ -305,26 +305,30 @@ export async function buildSchedulerState(loaded, overrides = {}) {
     const obsTpot = stats.tpot.mean * (stats.tpot.unit === "s" ? 1 : 0.001);
     VPE.calibrateSpeed(cal, params, { ttftMean: obsTtft, tpotMean: obsTpot });
   }
-  const finalParams = applyParamsOverrides(params, overrides);
-  let sim;
-  try {
-    sim = VPE.simulate(cal, finalParams);
-  } catch (error) {
-    throw new ToolError("simulate_failed", `调度仿真失败：${error instanceof Error ? error.message : "引擎异常"}`);
-  }
   baseState.ready = true;
-  baseState.dataset = section.plot && typeof section.plot === "object" && section.plot.name
-    ? String(section.plot.name) : "请求分布图";
   baseState.C0 = cal.C0;
   baseState.lam = cal.lam;
   baseState.isl = cal.isl;
   baseState.hasLog = logEntries.length > 0;
   baseState.precision.devicePhases = await devicePhasesFor(loaded);
-  baseState.params = finalParams;
-  baseState.metrics = slimMetrics(sim && sim.metrics);
-  baseState.error = (sim && sim.metrics && sim.metrics.breakReason && sim.metrics.breakReason !== "all_done")
-    ? sim.metrics.breakReason : null;
-  return baseState;
+  const { perToken, perTokenDec, perTokenPre, speedCalib } = cal;
+  const calibration = { options: calOpts, speed: { perToken, perTokenDec, perTokenPre, speedCalib } };
+  function simulate(overrides) {
+    const finalParams = applyParamsOverrides(params, overrides);
+    try {
+      const metrics = slimMetrics(VPE.simulate(cal, finalParams)?.metrics);
+      const error = metrics?.breakReason === "all_done" ? null : metrics?.breakReason ?? null;
+      return { params: finalParams, metrics, error };
+    } catch (error) {
+      throw new ToolError("simulate_failed", "调度仿真失败：" + (error instanceof Error ? error.message : "引擎异常"));
+    }
+  }
+  return { state: baseState, simulate, calibration };
+}
+
+export async function buildSchedulerState(loaded, overrides = {}) {
+  const { state, simulate } = await prepareScheduler(loaded);
+  return simulate ? { ...state, ...simulate(overrides) } : state;
 }
 
 export async function schedulerServiceLogContext(loaded, bundle) {

@@ -56,6 +56,14 @@
   main { display: flex; align-items: flex-start; }
   aside { width: 344px; flex-shrink: 0; background: #e9edf2; border-right: 1px solid #dde2e9; padding: 12px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; }
   section#charts { flex: 1; padding: 14px; min-width: 0; }
+  @media (max-width: 720px) {
+    main { display: block; }
+    aside { position: static; width: 100%; max-height: none; border-right: 0; }
+    .field .fl { flex-wrap: wrap; }
+    .field input[type=range] { min-width: 0; }
+    #logDropDisagg { min-width: 0; flex-wrap: wrap; }
+    #obsPanel { overflow-x: auto; }
+  }
 
   /* 左侧模块卡片：明显分区 */
   .panel { background: #fff; border: 1px solid #d3d9e2; border-radius: 10px; padding: 10px 12px 2px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(31, 42, 60, 0.07); }
@@ -100,21 +108,18 @@
   #simPrecision { background: #f4f7fb; border: 1px solid #d3d9e2; color: #3c4043; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px; line-height: 1.6; }
   #simPrecision b { color: #1f2328; }
   #simPrecision.hy { background: #eef6f0; border-color: #b7d4c0; }
-  #cards { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-bottom: 2px; }
-  #cards .card { flex: 1 1 130px; min-width: 126px; }
-  .card { background: #fff; border: 1px solid #e3e5e9; border-radius: 8px; padding: 5px 9px 6px; }
-  /* 标题行 = 标签 + 右侧增减徽章（基线Δ / 实测Δ）；颜色五卡统一按方向：红=增长▲ 绿=降低▼ 灰=持平≈ */
-  .card .cl { font-size: 11px; color: #6b7075; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
-  .card .cl .clt { overflow: hidden; text-overflow: ellipsis; }
-  .card .cl .clb { display: inline-flex; gap: 3px; flex-shrink: 0; }
-  .card .cv { font-size: 18px; font-weight: 650; color: #1f2328; margin: 1px 0; white-space: nowrap; }
-  .card .cs { font-size: 11px; color: #9aa0a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card .cd { font-size: 10.5px; white-space: nowrap; line-height: 15px; padding: 0 5px; border-radius: 8px; }
+  #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); gap: 8px; margin-bottom: 2px; }
+  .card { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; background: #fff; border: 1px solid #e3e5e9; border-radius: 8px; padding: 7px 9px; overflow-wrap: anywhere; }
+  .card .clt { font-size: 11px; color: #6b7075; }
+  .card .cv { font-size: 18px; font-weight: 650; color: #1f2328; margin: 1px 0; }
+  .card .cs { font-size: 11px; color: #9aa0a6; }
+  .card .clb { display: flex; flex-wrap: wrap; gap: 3px; max-width: 100%; margin-top: 4px; }
+  .card .cd { max-width: 100%; font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 8px; }
   .card .cd.up { color: #b02a2a; background: #fbe9e9; }
   .card .cd.down { color: #1a7a2e; background: #e2f4e4; }
   .card .cd.flat { color: #5a6472; background: #eef1f4; }
   .card.key { border-color: #4e79a7; border-width: 1.5px; background: #f2f7fc; box-shadow: 0 1px 4px rgba(78, 121, 167, 0.2); }
-  .card.key .cl { color: #33608d; font-weight: 600; }
+  .card.key .clt { color: #33608d; font-weight: 600; }
   .card.key .cv { color: #1f4e79; }
   .chart-block { background: #fff; border: 1px solid #e3e5e9; border-radius: 8px; padding: 10px 12px 8px; margin-bottom: 12px; min-width: 0; }
   .chart-block h3 { font-size: 13px; margin: 0 0 8px; color: #1f2328; font-weight: 600; }

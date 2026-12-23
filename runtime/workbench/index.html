@@ -84,11 +84,14 @@ function validateUpload(slot,files){
  return "";
 }
 </script>
+<script>/*WORKBENCH_CONTEXT*/</script>
 <script>
 const el=id=>document.getElementById(id);
 const slots={profiling:"Profiling",log:"混部日志",logP:"P 节点日志",logD:"D 节点日志",plot:"请求分布图",stats:"实测结果",host:"Host trace",community:"社区快照"};
 const base=location.pathname.replace(/\/$/,"");
-let token="", state, busy=false;
+let token="", state, busy=false, schedulerView=null, checkingTuning=false;
+const pageQuery=new URLSearchParams(location.search);
+let openSchedulerOnLoad=pageQuery.get("view")==="scheduler";
 function node(tag,text,cls){
  const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;
 }
@@ -110,11 +113,31 @@ async function api(route,options={}){
  el("login").hidden=true;
  return result;
 }
-const run=(tool,args)=>api("/run",{method:"POST",body:JSON.stringify({tool,args})});
+const run=(tool,args,context=false)=>api("/run",{method:"POST",body:JSON.stringify({tool,args,context})});
+const pageIds={
+ get_memory_calculator:"kv-calculator",get_scheduler_simulator:"vllm-scheduler",get_workload_analyzer:"workload-analysis",
+ get_host_analyzer:"host-analysis",get_model_structure:"model-structure",get_usage_guide:"usage-guide",
+};
+const liveContext=createWorkbenchContext((snapshot,closed)=>{
+ const headers={"Content-Type":"application/json"};
+ if(token)headers.Authorization="Bearer "+token;
+ fetch(base+"/context",{method:"POST",headers,body:JSON.stringify(snapshot),keepalive:closed})
+  .then(async response=>{if(!response.ok&&!closed)console.warn("工作台上下文同步未完成",response.status);const result=await response.json().catch(()=>null);if(result&&result.apply)liveContext.deliver(result.apply)})
+  .catch(error=>{if(!closed)console.warn("工作台上下文同步未完成",error.name)});
+});
 async function manage(action,group,extra={}){draw(await run("manage_workbench",{action,group,...extra}))}
-async function refresh(){const current=await api("/state");if(JSON.stringify(current)!==JSON.stringify(state))draw(current)}
+async function refresh(){
+ const current=await api("/state");
+ if(JSON.stringify(current)!==JSON.stringify(state))draw(current);
+ if(openSchedulerOnLoad){
+  openSchedulerOnLoad=false;
+  const group=pageQuery.get("group")||current.active||undefined;
+  await showAnalysis("调度仿真","get_scheduler_simulator",group);
+ }
+}
 function draw(current){
  state=current;
+ if(el("viewer").hidden)liveContext.home(current);
  const selected=current.groups.find(g=>g.group===current.active);
  el("active").textContent=selected?"当前组 · "+selected.name:"未选中数据组";
  el("new").disabled=!current.configured;
@@ -251,19 +274,55 @@ function report(values,depth=0){
  }
  return section;
 }
-function show(title,result){
+function show(title,result,tool,group){
+ schedulerView=null;
  const output=el("output");output.replaceChildren();el("title").textContent=title;
  if(result.html){
-  const frame=node("iframe");frame.title=title;frame.setAttribute("sandbox","allow-scripts allow-downloads");frame.srcdoc=result.html;output.append(frame);
+  const frame=node("iframe");frame.title=title;frame.setAttribute("sandbox","allow-scripts allow-downloads");
+  if(pageIds[tool])liveContext.attach(frame,pageIds[tool],result.group??group);
+  frame.srcdoc=result.html;output.append(frame);
  }else{const view=report(result);view.className="report";output.append(view)}
  el("viewer").hidden=false;
 }
 async function openAnalysis(tool,group){
- if(tool==="get_model_structure")return run(tool,{model:"Qwen3.8-Flash-Next"});
- if(tool==="get_scheduler_simulator"||tool==="get_workload_analyzer"||tool==="get_host_analyzer")return run(tool,{group});
+ if(tool==="get_model_structure")return run(tool,{model:"Qwen3.8-Flash-Next"},true);
+ if(tool==="get_scheduler_simulator"||tool==="get_workload_analyzer"||tool==="get_host_analyzer")return run(tool,{group},true);
+ // 首屏只预填模型 / 并行策略 / 芯片；max_model_len、max_num_batched_tokens 等服务参数沿用模型默认值，
+ // 否则首屏按数据组日志算一遍、切换模型后又按默认值算一遍，同一个模型会出现两个结果
  const defaults=group?(await run("get_memory_context",{group})).params||{}:{};
+ const prefill={};
+ for(const key of ["model","tp","dp","ep","num_npus"]){if(defaults[key]!=null)prefill[key]=defaults[key]}
  const device=["950DT","950PR","A3","A2"].includes(defaults.device_type)?defaults.device_type:"950DT";
- return run(tool,{...defaults,model:defaults.model||"DeepSeek-V4-Flash-0731",device_type:device});
+ return run(tool,{...prefill,model:prefill.model||"DeepSeek-V4-Flash-0731",device_type:device},true);
+}
+async function showAnalysis(title,tool,group){
+ schedulerView=null;
+ if(pageIds[tool])liveContext.open(pageIds[tool],group);
+ el("title").textContent=title;
+ el("viewer").hidden=false;
+ const loading=node("p","正在打开"+title+"…","report");
+ el("output").replaceChildren(loading);
+ try{
+  const result=await openAnalysis(tool,group);
+  if(!loading.isConnected)return;
+  show(title,result,tool,group);
+  if(tool==="get_scheduler_simulator"&&result.group)schedulerView={group:result.group,revision:result.revision};
+ }catch(error){
+  if(loading.isConnected)loading.textContent=error.message;
+ }
+}
+async function refreshSchedulerTuning(){
+ const view=schedulerView;
+ if(!view||checkingTuning||document.hidden)return;
+ checkingTuning=true;
+ try{
+  const current=await api("/scheduler-tuning?"+new URLSearchParams({group:view.group}));
+  if(schedulerView===view&&current.revision!==view.revision){
+   await showAnalysis("调度仿真","get_scheduler_simulator",view.group);
+  }
+ }catch(error){
+  if(schedulerView===view)el("progress").textContent="调优同步失败："+error.message;
+ }finally{checkingTuning=false}
 }
 function renderTools(selected){
  const group=selected?.group;
@@ -275,25 +334,15 @@ function renderTools(selected){
  ["模型结构分析","网络分层与前向算子图","get_model_structure"]];
  el("tiles").replaceChildren();
  for(const [title,desc,tool] of tools){
-  const b=button("",async()=>{
-   el("title").textContent=title;
-   el("viewer").hidden=false;
-   const loading=node("p","正在打开"+title+"…","report");
-   el("output").replaceChildren(loading);
-   try{
-    const result=await openAnalysis(tool,group);
-    if(loading.isConnected)show(title,result);
-   }catch(error){
-    if(loading.isConnected)loading.textContent=error.message;
-   }
-  });
+  const b=button("",()=>showAnalysis(title,tool,group));
   b.append(node("i","打开 ↗"),node("span",title),node("small",desc));el("tiles").append(b);
  }
 }
 el("login").onsubmit=e=>{e.preventDefault();token=el("credential").value;el("credential").value="";execute(refresh)};
-el("guide").onclick=()=>execute(async()=>show("使用说明和案例",await run("get_usage_guide",{})));
+el("guide").onclick=()=>execute(async()=>show("使用说明和案例",await run("get_usage_guide",{},true),"get_usage_guide",state?.active));
 el("refresh").onclick=()=>execute(refresh);el("new").onclick=()=>editName();el("cancel").onclick=()=>el("modal").close();
-el("back").onclick=()=>{el("output").replaceChildren();el("viewer").hidden=true;execute(refresh)};
+el("back").onclick=()=>{schedulerView=null;el("output").replaceChildren();el("viewer").hidden=true;liveContext.home(state);execute(refresh)};
 execute(refresh);
+setInterval(refreshSchedulerTuning,1000);
 setInterval(()=>{if(!busy&&!document.hidden&&!el("modal").open&&el("viewer").hidden&&state)refresh().catch(error=>el("notice").textContent=error.message)},5000);
 </script></html>

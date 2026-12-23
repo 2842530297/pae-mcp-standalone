@@ -1,6 +1,6 @@
 ---
 name: "vllm-scheduler"
-description: "本地 vllm-ascend 调度 what-if：改 max-num-batched-tokens / max-num-seqs 等，看 TTFT、TPOT、E2EL。问调度、排队、mnbt、mns 时使用。PD混部与 PD分离策略不同，先读对应 references。数字只能来自 simulate_scheduler，不要编造时延。"
+description: "本地 vllm-ascend 调度 what-if：改 max-num-batched-tokens / max-num-seqs 等，看 TTFT、TPOT、E2EL。问调度、排队、mnbt、mns 时使用。PD混部与 PD分离策略不同，先读对应 references。时延取自 optimize_scheduler 或 simulate_scheduler。"
 ---
 
 # 调度仿真
@@ -8,6 +8,10 @@ description: "本地 vllm-ascend 调度 what-if：改 max-num-batched-tokens / m
 与中间「调度仿真」页同一套引擎。当前数据组先选 **PD混部 / PD分离**，再挂 aisbench 请求分布图（必选）。混部挂一份服务化日志；分离分别挂 P / D 日志。无当前组时 tool 返回「请先新建并选择数据组」。缺分布图时 `simulate_scheduler` 返回 error。
 
 ## tool_call
+
+独立 MCP 工作台里，用户要求「调整参数，让 TPOT 尽可能低」时直接调用 `optimize_scheduler({"apply":true})`。要求首 token 尽快返回时传 `objective: "ttft"`，默认目标为 TPOT。工具固定负载与 KV 容量，在一次调用中搜索并应用可完整完成全部请求且目标时延更低的方案。只问方案时省略 `apply`。如果用户指定吞吐或 TTFT 约束，分别传 `min_throughput_ratio`、`max_ttft_ratio`。
+
+根据回包报告 `baseline` 和 `best` 的平均 TPOT、P90、TTFT、吞吐和 `applied` 状态。时延可从秒换算为毫秒。P/D 分离只返回混部近似下的比较结果。页面联动和单点试算仍可使用下面的工具。
 
 1. `get_scheduler_context`：数据集、`pdMode`、`precision`、最近一次 metrics
 2. 按 `pdMode` 读策略（不要混用）：

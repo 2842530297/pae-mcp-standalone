@@ -163,6 +163,7 @@ test("工作台按网页版顺序展示五项分析，独立分析可直接打�
     },
     run:async(tool,args)=>tool==="get_memory_context"?{params:{model:"Qwen3-32B",device_type:"A2"}}:{tool,args},
     show:(title,result)=>opened.push(result),
+    pageIds:{},liveContext:{open(){}},
   });
   const tile = title => buttons.find(button => button.title === title);
   render({group:"demo",mounts:{}});

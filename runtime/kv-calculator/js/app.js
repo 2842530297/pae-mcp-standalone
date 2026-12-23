@@ -905,6 +905,7 @@
       return;
     }
     const input = buildEffInput();
+    state.evaluatedQuantization = input.quantization;
     const overrides = {};
     let result = null, error = null;
     try {
@@ -1265,6 +1266,44 @@
     initMisc();
     if (!state.currentModel) onModelChange();
   }
+
+  // 工作台 / MCP 远程写入参数：复用预填逻辑并同步重算
+  global.paeApplyParams = over => {
+    const modelHit = applyData({ ...(over || {}), source: null });
+    recompute();
+    return { modelHit };
+  };
+
+  global.paePageContext = () => {
+    const device = el("f-device_type").value;
+    const dies = D.diesPerCard(D.normalizeDeviceFamily(device)) || 1;
+    const numeric = ["tp", "dp", "ep", "npu_hbm_gb", "input_len", "output_len", "max_model_len",
+      "max_num_batched_tokens", "gpu_memory_utilization", "block_size", "num_speculative_tokens",
+      "kv_cache_memory_gb", "aclgraph_count", "cann_gb"];
+    const params = Object.fromEntries(numeric.map(key => [key, numFromForm(key)]));
+    const ranks = (params.tp || 1) * (params.dp || 1);
+    Object.assign(params, {
+      model: state.currentModel?.name, weight_repo: el("weight-select").value,
+      device_type: device, quantization: state.evaluatedQuantization,
+      num_npus: Math.ceil(ranks / dies), num_ranks: ranks, dies_per_card: dies,
+      max_num_seqs: state.calculatorMaxSeqs, kv_cache_dtype: el("f-kv_cache_dtype").value,
+      chat_mode: el("f-chat_mode").value, thinking_mode: el("f-thinking_mode").value,
+      spec_type: el("f-spec_type").value, enable_dsa_cp: state.enableDsaCp,
+    });
+    const kv = state.result;
+    const rank = kv?.combinations?.[0];
+    if (rafPending || state.weightStatus !== "ready" || !rank || state.error) return { ready: false, params };
+    return { ready: true, params, result: {
+      gib: { npu_hbm: params.npu_hbm_gb, os_reserved: rank.os_reserved_gb, weight_per_rank: rank.weight_per_npu_gb,
+        peak_activation: rank.peak_activation_gb, non_torch: rank.non_torch_gb,
+        npu_graph: rank.npu_graph_gb, available_kv: rank.available_kv_gb },
+      pool: { tokens: rank.kv_cache_size, usable_blocks: rank.usable_blocks ?? Math.max(0, rank.num_blocks - 1),
+        block_size: rank.block_size, bytes_per_block: rank.bytes_per_block,
+        bytes_per_token: kv.kv_bytes_per_token, max_sequence_tokens: rank.single_max_tokens },
+      concurrency: { prefill: rank.pd_concurrency?.prefill?.total_concurrency,
+        decode: rank.pd_concurrency?.decode?.total_concurrency, effective: rank.runtime_meta?.blocks_fit_per_rank },
+    } };
+  };
 
   KVC.app = {
     beginWeightLoad: beginWeightLoad,

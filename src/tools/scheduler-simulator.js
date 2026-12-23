@@ -6,6 +6,7 @@ import { loadGroup, sanitizeDisplayName } from "../groups.js";
 import { RUNTIME_ROOT } from "../lib/runtime.js";
 import { devicePhasesFor, parseSchedulerPlot, parseSchedulerStats } from "../lib/scheduler.js";
 import { loadServiceLogBundle } from "../lib/service-log.js";
+import { currentSchedulerTuning } from "./scheduler-tuning.js";
 
 const root = path.join(RUNTIME_ROOT, "vllm-scheduler");
 const pages = new Map();
@@ -52,6 +53,7 @@ async function pageInput(group) {
   const stats = await parsedSource(loaded, section?.stats, parseSchedulerStats, "实测结果", warnings);
   return {
     group: loaded.group, name: sanitizeDisplayName(loaded.manifest.name || loaded.group),
+    tuning: currentSchedulerTuning(loaded),
     pdMode: bundle.pdMode, log: bundle.logAny ? null : bundle.log,
     logP: bundle.logP || bundle.logAny, logD: bundle.logD,
     plot: plot && { ...plot, name: sourceName(section.plot, "请求分布图") },
@@ -87,7 +89,8 @@ async function renderPage(payload) {
 }
 
 export async function renderWorkbenchScheduler(args) {
-  return renderPage(serialize(await pageInput(args.group)));
+  const input = await pageInput(args.group);
+  return { group: input.group, revision: input.tuning?.revision ?? null, html: await renderPage(serialize(input)) };
 }
 
 export async function handleGetSchedulerSimulator(args) {

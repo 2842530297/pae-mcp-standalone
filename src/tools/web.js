@@ -1,5 +1,6 @@
 import { ToolError } from "../errors.js";
 import { getWorkbench } from "./workbench.js";
+import { requestWorkbenchApply } from "../lib/workbench-context.js";
 import { dataRoot, loadGroup } from "../groups.js";
 import {
   bindWebGroup, getCommand, getWebState, hasWebSession, pairWebSession, postApplyCommand, postLocate,
@@ -668,10 +669,78 @@ async function applyParamsOnWeb({ kind, params, expectedVersion, expectedGroupId
   }
 }
 
+// 工作台页面表单使用的参数名（与网页联动 SCHEDULER_APPLY_KEY_MAP 一致）
+const SCHEDULER_PAGE_KEY_MAP = {
+  mnbt: "mnbt", mns: "mns", mml: "mml", kv_tokens: "kvTokens", block_size: "blockSize",
+  chunked: "chunked", long_th: "longTh", max_pp: "maxPP", policy: "policy", srf_th: "srfTh",
+  long_max_wait_ms: "longMaxWaitMs", prefix_cache: "prefixCache", prefix_hit: "prefixHit",
+  mode: "mode", rate: "rate", client_c: "clientC", req_num: "reqNum", pd_mode: "pdMode",
+  p_parallel: "pParallel", d_parallel: "dParallel",
+};
+
+function mapPageParams(params, keyMap) {
+  return Object.fromEntries(Object.entries(params).map(([key, value]) => [keyMap[key] || key, value]));
+}
+
+function latencyBlock(metrics, prefix, unit, quantiles) {
+  if (metrics[prefix + "Mean"] === undefined) return undefined;
+  const block = { unit, mean_s: metrics[prefix + "Mean"] };
+  for (const q of quantiles) block[q + "_s"] = metrics[prefix + q] ?? null;
+  return block;
+}
+
+function schedulerWorkbenchReceipt(outcome) {
+  const result = outcome.page_state?.result || {};
+  return {
+    ok: true, applied: true, status: "applied", request_id: outcome.id, kind: "scheduler_params",
+    source: "workbench", tab_id: outcome.tab_id, group: outcome.group ?? null,
+    applied_params: outcome.params, page_params: outcome.page_state?.params || null,
+    ready: outcome.page_state?.ready === true,
+    done: result.done ?? null, capped: result.capped ?? null, preempts: result.preempts ?? null,
+    sim_dur_s: result.simDur ?? null, out_tok: result.outTok ?? null,
+    ttft: latencyBlock(result, "ttft", "s", ["P50", "P90", "P99"]),
+    tpot: latencyBlock(result, "tpot", "s", ["P50", "P90", "P99"]),
+    e2e: latencyBlock(result, "e2e", "s", ["P50", "P90"]),
+    throughput: result.throughput === undefined ? undefined : { unit: "tok/s", value: result.throughput },
+  };
+}
+
+function memoryWorkbenchReceipt(outcome) {
+  return {
+    ok: true, applied: true, status: "applied", request_id: outcome.id, kind: "memory_params",
+    source: "workbench", tab_id: outcome.tab_id, group: outcome.group ?? null,
+    applied_params: outcome.params, page_params: outcome.page_state?.params || null,
+    ready: outcome.page_state?.ready === true, result: outcome.page_state?.result ?? null,
+  };
+}
+
+function failedWorkbenchReceipt(outcome, kind) {
+  return {
+    ok: false, applied: false, status: outcome.status, code: outcome.code || outcome.status,
+    request_id: outcome.id ?? null, kind, source: "workbench",
+    message: outcome.message || "工作台页面未能应用参数",
+  };
+}
+
+/** 未配置网页联动时，直接写入独立工作台当前标签页（无需配对码）。 */
+async function applyParamsOnWorkbench({ kind, page, params, expectedGroupId, waitMs }) {
+  const outcome = await requestWorkbenchApply({
+    page, params, expectedGroupId, waitMs: waitMs ?? WAIT_DEFAULT_MS,
+  });
+  if (!outcome.ok) return failedWorkbenchReceipt(outcome, kind);
+  return kind === "memory_params" ? memoryWorkbenchReceipt(outcome) : schedulerWorkbenchReceipt(outcome);
+}
+
 export async function handleApplySchedulerParams(args) {
   const params = buildApplyParams(args, SCHEDULER_APPLY_KEYS);
   if (!Object.keys(params).length) {
     throw new ToolError("invalid_argument", "缺少可应用的调度参数（如 mnbt / mns / kv_tokens / policy / mode 等）");
+  }
+  if (!webLinkEnabled()) {
+    return applyParamsOnWorkbench({
+      kind: "scheduler_params", page: "vllm-scheduler", params: mapPageParams(params, SCHEDULER_PAGE_KEY_MAP),
+      expectedGroupId: args.expected_group_id, waitMs: args.wait_ms,
+    });
   }
   return applyParamsOnWeb({
     kind: "scheduler_params",
@@ -686,6 +755,12 @@ export async function handleApplyMemoryParams(args) {
   const params = buildApplyParams(args, MEMORY_APPLY_KEYS);
   if (!Object.keys(params).length) {
     throw new ToolError("invalid_argument", "缺少可应用的显存参数（如 model / num_npus / tp / input_len 等）");
+  }
+  if (!webLinkEnabled()) {
+    return applyParamsOnWorkbench({
+      kind: "memory_params", page: "kv-calculator", params,
+      expectedGroupId: args.expected_group_id, waitMs: args.wait_ms,
+    });
   }
   return applyParamsOnWeb({
     kind: "memory_params",

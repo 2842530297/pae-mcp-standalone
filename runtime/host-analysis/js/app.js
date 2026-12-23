@@ -580,6 +580,7 @@
     if (!t) return;
     fillCpuSel();
     var tot = sumPids((t.pids || []).filter(pidOnCpu));
+    state.contextTotals = tot;
     var cpuLab = state.cpuFilter === "all" ? "全部核" : ("CPU " + state.cpuFilter);
     el("threadTitle").textContent = t.comm + "（详细信息）";
     el("threadSub").textContent = cpuLab + " · 运行 " + F.fmtDur(tot.runningUs) +
@@ -844,6 +845,20 @@
     else renderAll();
     if (input.warning) showError(input.warning);
   }
+
+  global.paePageContext = function () {
+    const trace = state.result;
+    const thread = currentThread();
+    const summary = trace?.summary;
+    const ready = Boolean(trace && thread) && !state.busy;
+    return { ready, params: {
+      file: state.fileName, format: trace?.format, thread: thread?.comm, cpu: state.cpuFilter,
+      sort: state.sortKey, chartPage: state.chartPage, threadCount: summary?.threadCount,
+      onlyVllm: state.onlyVllm, timeline: Boolean(trace?.timeline),
+    }, result: ready ? {
+      ...state.contextTotals, threadCount: summary?.threadCount, pidCount: summary?.pidCount, durationUs: summary?.durationUs,
+    } : null };
+  };
 
   try { start(); } catch (error) {
     showError("打开 Host 分析失败：" + error.message);

@@ -5,12 +5,14 @@ import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import { callTool } from "./server.js";
 import { ToolError } from "./errors.js";
+import { updateWorkbenchContext } from "./lib/workbench-context.js";
 import { loadGroup } from "./groups.js";
 import { slots, manageWorkbench, assertSourceAvailable } from "./tools/workbench.js";
 import { validateArgs } from "./validate.js";
 import { TOOLS } from "./tools/definitions.js";
 import { renderWorkbenchMemory } from "./tools/memory-calculator.js";
 import { renderWorkbenchScheduler } from "./tools/scheduler-simulator.js";
+import { currentSchedulerTuning } from "./tools/scheduler-tuning.js";
 import { renderWorkbenchWorkload } from "./tools/workload-analyzer.js";
 import { renderWorkbenchHost } from "./tools/host-analyzer.js";
 import { renderUsageGuide } from "./tools/usage-guide.js";
@@ -60,8 +62,7 @@ async function upload(req, url, readBody) {
   return manageWorkbench({ action: "mount", group, slot, path: id + "/" + name }, { addOnly });
 }
 
-async function runView(body) {
-  const { tool, args } = JSON.parse(body.toString("utf8"));
+async function runView({ tool, args }) {
   if (!views.has(tool)) throw invalid("工作台不支持该操作");
   if (tool === "get_host_analyzer") {
     const schema = TOOLS.find(item => item.name === tool).inputSchema;
@@ -73,7 +74,7 @@ async function runView(body) {
   }
   if (tool === "get_scheduler_simulator") {
     const schema = TOOLS.find(item => item.name === tool).inputSchema;
-    return { ok: true, html: await renderWorkbenchScheduler(validateArgs(schema, args)) };
+    return { ok: true, ...await renderWorkbenchScheduler(validateArgs(schema, args)) };
   }
   if (tool === "get_memory_calculator") {
     const schema = TOOLS.find(item => item.name === tool).inputSchema;
@@ -89,6 +90,16 @@ async function runView(body) {
   return result;
 }
 
+async function renderView(body) {
+  const request = JSON.parse(body.toString("utf8"));
+  const result = await runView(request);
+  if (request.context !== true || !result.html) return result;
+  const script = await fs.readFile(new URL("page-context.js", page), "utf8");
+  const bridge = "<script>" + script + "</script>";
+  const html = /<\/body>/i.test(result.html) ? result.html.replace(/<\/body>/i, end => bridge + end) : result.html + bridge;
+  return { ...result, html };
+}
+
 export async function workbenchRequest(req, res, url, { config, authorized, sendJson, readBody }) {
   const route = url.pathname.slice("/workbench".length);
   const local = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host || "");
@@ -100,16 +111,27 @@ export async function workbenchRequest(req, res, url, { config, authorized, send
   if ((!route || route === "/") && req.method === "GET") {
     const html = await fs.readFile(new URL("index.html", page), "utf8");
     const css = await fs.readFile(new URL("groups.css", page), "utf8");
+    const context = await fs.readFile(new URL("context.js", page), "utf8");
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
       "content-security-policy": "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
       "referrer-policy": "no-referrer" });
-    return res.end(html.replace("/*GROUPS*/", () => css));
+    return res.end(html.replace("/*GROUPS*/", () => css).replace("/*WORKBENCH_CONTEXT*/", () => context));
   }
   if (!authorized) return sendJson(res, 401, { ok: false, message: "请在本页输入 MCP 访问令牌" });
   try {
     if (route === "/state" && req.method === "GET") return sendJson(res, 200, (await callTool("get_workbench", {})).result);
+    if (route === "/scheduler-tuning" && req.method === "GET") {
+      const group = url.searchParams.get("group");
+      if (!group) throw invalid("请选择要读取调优参数的数据组");
+      const tuning = currentSchedulerTuning(await loadGroup(group));
+      return sendJson(res, 200, { ok: true, revision: tuning?.revision ?? null });
+    }
     if (route === "/upload" && req.method === "POST") return sendJson(res, 200, await upload(req, url, readBody));
-    if (route === "/run" && req.method === "POST") return sendJson(res, 200, await runView(await readBody(req, 65536)));
+    if (route === "/run" && req.method === "POST") return sendJson(res, 200, await renderView(await readBody(req, 65536)));
+    if (route === "/context" && req.method === "POST") {
+      const body = await readBody(req, 16 * 1024);
+      return sendJson(res, 200, updateWorkbenchContext(JSON.parse(body.toString("utf8"))));
+    }
     return sendJson(res, 404, { ok: false, message: "工作台地址无效" });
   } catch (error) {
     const message = error instanceof ToolError ? error.message : "无法处理请求，请检查文件大小、格式和数据根写入权限";

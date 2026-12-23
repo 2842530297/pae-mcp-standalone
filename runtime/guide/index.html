@@ -413,6 +413,12 @@ document.querySelectorAll('.shot img').forEach(function (img) {
       scroller.scrollTo({ top: y, behavior: 'smooth' });
     });
   });
+  window.paePageContext = function () {
+    const current = links.find(link => link.getAttribute("aria-current") === "location");
+    return { ready: Boolean(current), params: {
+      section: current?.getAttribute("href")?.slice(1), heading: current?.textContent?.trim(),
+    } };
+  };
   if (scroller) scroller.addEventListener('scroll', mark, { passive: true });
   mark();
 })();

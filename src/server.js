@@ -5,9 +5,13 @@ import { validateArgs } from "./validate.js";
 import { TOOLS } from "./tools/definitions.js";
 import { HANDLERS } from "./tools/handlers.js";
 import { injectWebContext } from "./lib/web-context.js";
+import { liveWorkbenchAnalysis } from "./lib/workbench-context.js";
 import { registerModelStructureResources } from "./tools/model-structure.js";
 
 const toolByName = new Map(TOOLS.map((tool) => [tool.name, tool]));
+const livePages = new Map([
+  ["get_memory_context", "kv-calculator"], ["get_scheduler_context", "vllm-scheduler"], ["get_host_context", "host-analysis"],
+]);
 
 function logError(context, error) {
   const code = error instanceof ToolError ? error.code : "internal_error";
@@ -21,7 +25,14 @@ export async function callTool(name, rawArgs) {
     return { isError: true, ...errorResult(error) };
   }
   try {
-    const args = await injectWebContext(name, validateArgs(tool.inputSchema, rawArgs));
+    const validated = validateArgs(tool.inputSchema, rawArgs);
+    const page = livePages.get(name);
+    const live = page && !validated.group && liveWorkbenchAnalysis(page);
+    if (live) {
+      if (name === "get_scheduler_context") live.metrics = live.result;
+      return { isError: false, result: live };
+    }
+    const args = await injectWebContext(name, validated);
     const handler = HANDLERS[name];
     if (!handler) throw new ToolError("not_implemented", `工具 ${name} 尚未实现`);
     const result = await handler(args);
@@ -52,11 +63,12 @@ function toCallResult(outcome) {
 
 export function createServer(workbenchUrl) {
   const instructions =
-    "PAE 平台 MCP。涉及「当前 / 指代」网页内容时，先调用 get_web_context 获取配对状态与当前页面，再按需 activate_skill(id) / read_skill_file 后调用对应领域工具。"
+    "PAE 分析 MCP。独立工作台的当前页面、刚改的参数或结果直接调用 get_workbench_context，无需操作浏览器。原平台联动使用 get_web_context。"
     + "问「数据组里有什么 / 挂了哪些文件」时调用 get_workbench_mounts（即使数据根未登记，只要网页持有挂载信息就能返回清单与本地登记状态）。"
     + "问某个模型的结构、网络层或前向算子路径，直接调用 get_model_structure；无需数据根或网页配对。返回 text/html 资源链接，可经 resources/read 读取独立 HTML。"
     + "独立工作台使用 get_workbench 获得访问链接和当前挂载，manage_workbench 管理组，无需配对。"
     + "指定模型与芯片询问推理显存或 KV 容量，调用 get_memory_calculator 并读取 HTML 展示，无需网页配对。"
+    + "独立 MCP 工作台中，用户要求调参降低首 token 时延或每 token 时延时，直接调用 optimize_scheduler({objective:\"ttft\" 或 \"tpot\",apply:true})，一次得到同负载对比并应用。不需要逐个试算或配对。只问如何优化时，省略 apply。报告 TTFT、TPOT 和吞吐，并明确是仿真。"
     + "需要交互式调度仿真、图表或基线对比时，调用 get_scheduler_simulator 并读取独立 HTML。"
     + "需要交互式负载分析、Profiling 分层结构或算子时间线时，调用 get_workload_analyzer 并读取独立 HTML。"
     + "需要交互式 Host 线程统计或 CPU 调度时间线时，调用 get_host_analyzer 并读取独立 HTML。"
@@ -65,7 +77,7 @@ export function createServer(workbenchUrl) {
     + "要让网页写入准确值并重新仿真，用 apply_scheduler_params / apply_memory_params，回执含实际应用值、done、preempts 与带单位 s 的 TTFT/TPOT 均值及 p50/p90/p99 尾延迟。"
     + "显存估算（estimate_memory）的 concurrency 区：effective 是受 KV 容量与 max_num_seqs 共同约束的有效并发，memory 是按 KV 容量可达的并发，"
     + "max_num_seqs 是配置的服务端批宽上限；concurrency.vllm / max_model_len_vllm 只是 vLLM 参考口径，不是有效上限。"
-    + "未配对时先提示配对；只有显式传入 group 或计算参数时才脱离当前网页独立分析，避免静默默认本地数据。";
+    + "独立工作台上下文返回 live 代表可见页面，background 是后台快照，unavailable 表示没有当前状态。用户明确指定数据组时按其指定分析。";
   const server = new Server(
     { name: "pae-mcp", version: "1.0.0" },
     { capabilities: { tools: { listChanged: false }, resources: {} }, instructions },
@@ -76,6 +88,9 @@ export function createServer(workbenchUrl) {
     const { name, arguments: args } = request.params || {};
     const outcome = await callTool(name, args);
     if (name === "get_workbench" && !outcome.isError && workbenchUrl) outcome.result.url = workbenchUrl;
+    if (name === "optimize_scheduler" && !outcome.isError && workbenchUrl) {
+      outcome.result.view = new URL(outcome.result.view, workbenchUrl).href;
+    }
     return toCallResult(outcome);
   });
   return server;

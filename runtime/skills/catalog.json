@@ -36,10 +36,10 @@
     {
       "id": "vllm-scheduler",
       "name": "调度仿真",
-      "description": "本地 vllm-ascend 调度 what-if：改 max-num-batched-tokens / max-num-seqs 等，看 TTFT、TPOT、E2EL。问调度、排队、mnbt、mns 时使用。PD混部与 PD分离策略不同（references/pd_mixed.md、pd_disagg.md）。数字只能来自 simulate_scheduler，不要编造时延。",
+      "description": "本地 vllm-ascend 调度 what-if：改 max-num-batched-tokens / max-num-seqs 等，看 TTFT、TPOT、E2EL。问调度、排队、mnbt、mns 时使用。PD混部与 PD分离策略不同（references/pd_mixed.md、pd_disagg.md）。降低首 token 延迟或每 token 延迟时使用 optimize_scheduler，单点试算使用 simulate_scheduler。",
       "handler": "local",
       "status": "ready",
-      "tools": ["get_scheduler_context", "simulate_scheduler", "skill_detect"],
+      "tools": ["get_scheduler_context", "simulate_scheduler", "optimize_scheduler", "skill_detect"],
       "hint": "#vllm-scheduler"
     },
     {

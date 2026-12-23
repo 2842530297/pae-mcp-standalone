@@ -2166,6 +2166,7 @@ function () {
   var LAST_AG = null, LAST_AG_SCOPE = null;
 
   function renderTable() {
+    LAST_AG = null;
     var seg = sel.rk ? vm.segs.get(sel.rk) : null;
     var wrap = $('tabWrap'); clear(wrap);
     var segEl = $('scopeSeg'); clear(segEl);
@@ -2605,6 +2606,17 @@ function () {
       g.PA.store.on('warn', function (m) { toast(String(m), 'warn'); });
     }
   }
+
+  g.paePageContext = function () {
+    if (!vm || !sel) return { ready: false };
+    var ag = LAST_AG && LAST_AG.ag;
+    return { ready: Boolean(ag), params: {
+      dataset: vm.meta && vm.meta.name, model: vm.rec.model && vm.rec.model.id, form: vm.rec.form,
+      rank: cardNameOf(rankDirOf(vm.rec, sel.rk)), cards: vm.rec.ranks.length, kind: sel.kind,
+      passIdx: sel.passIdx, chunkK: sel.chunkK, layerJ: sel.layerJ, stage: sel.st,
+      scope: LAST_AG && LAST_AG.label, t0: LAST_AG && LAST_AG.rng.t0, t1: LAST_AG && LAST_AG.rng.t1,
+    }, result: ag ? { rows: ag.nRows, totalUs: ag.totals.durTotal } : null };
+  };
 
   return {
     init: init, mount: mount, refreshVm: refreshVm, viewGallery: viewGallery,

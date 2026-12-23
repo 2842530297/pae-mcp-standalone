@@ -499,11 +499,11 @@
   let simTimer = null, recalTimer = null;
   function scheduleSim(delay) {
     clearTimeout(simTimer);
-    simTimer = setTimeout(runSim, delay == null ? 400 : delay);
+    simTimer = setTimeout(() => { simTimer = null; runSim(); }, delay == null ? 400 : delay);
   }
   function scheduleRecal(delay) {
     clearTimeout(recalTimer);
-    recalTimer = setTimeout(() => { recalibrate(); runSim(); }, delay == null ? 600 : delay);
+    recalTimer = setTimeout(() => { recalTimer = null; recalibrate(); runSim(); }, delay == null ? 600 : delay);
   }
 
   function runSim() {
@@ -584,9 +584,6 @@
   function renderCards() {
     const m = S.sim.metrics, cal = S.cal;
     const base = (S.baseline && $('showBase').checked) ? S.baseline.metrics : null;
-    // 增减比例徽章放卡片右上（标题行右侧），不占独立行 —— 压缩卡区高度，
-    // 让请求时间线（Gantt）尽量留在首屏。颜色五卡统一按方向：红=增长 ▲、绿=降低 ▼、
-    // 灰=持平 ≈（不按"改善/劣化"分别着色，避免吞吐 ▲绿 与 TPOT ▲红 并存的观感不一致）
     function card(l, v, sub, key, keyCard, vsDelta) {
       let d = '';
       if (base && key) {
@@ -600,14 +597,14 @@
           }
         }
       }
-      return `<div class="card${keyCard ? ' key' : ''}"><div class="cl"><span class="clt">${l}</span><span class="clb">${vsDelta || ''}${d}</span></div>` +
-        `<div class="cv">${v}</div>` + (sub ? `<div class="cs">${sub}</div>` : '') + '</div>';
+      const comparison = (vsDelta || '') + d;
+      return `<div class="card${keyCard ? ' key' : ''}"><div class="clt">${l}</div><div class="cv">${v}</div>` +
+        (sub ? `<div class="cs">${sub}</div>` : '') +
+        (comparison ? `<div class="clb">${comparison}</div>` : '') + '</div>';
     }
-    // 单行精简视图：TTFT/TPOT/E2EL/输出吞吐（关键指标，高亮）+ 总时长 + 调度行为
     // E2EL = 单请求端到端耗时均值（arrival → 完成，含排队；aisbench 口径 E2EL = TTFT+Decode）；
     // 全部请求执行完毕的总耗时是「总时长」卡（与 Benchmark Duration 同性质）
     // 分位数明细看下方直方图与 aisbench 请求分布图数据面板；卡片顺序固定，便于测试与浏览。
-    // 导入 aisbench 实测结果后：副标题切换为实测值，关键卡右上追加「实测 ±%」徽章（方向着色）
     const stO = S.obsStats && S.obsStats.data;
     const stTtft = stO && stO.ttft && stO.ttft.mean != null ? stO.ttft.mean * (stO.ttft.unit === 's' ? 1 : 0.001) : null;
     const stTpotMs = stO && stO.tpot && stO.tpot.mean != null ? stO.tpot.mean * (stO.tpot.unit === 's' ? 1000 : 1) : null;
@@ -1541,6 +1538,44 @@
     $('showObs').addEventListener('change', renderAll);
   }
 
+  function applyInitialTuning() {
+    const tuning = initial.tuning;
+    if (!tuning || !S.ds) return;
+    clearTimeout(recalTimer);
+    clearTimeout(simTimer);
+    recalTimer = simTimer = null;
+    S.cal = Object.assign(VPE.calibrate(S.ds, tuning.calibration.options), tuning.calibration.speed);
+    const baselineRun = VPE.simulate(S.cal, tuning.baseline);
+    S.baseline = {
+      params: tuning.baseline, metrics: baselineRun.metrics,
+      concRun: baselineRun.steps.map(step => [step.t, step.inflight || 0]),
+      label: paramsLabel(tuning.baseline),
+    };
+    const p = tuning.params;
+    setPair("p_mnbt", "p_mnbt_r", p.mnbt);
+    setPair("p_mns", "p_mns_r", p.mns);
+    setPair("p_mml", "p_mml_r", p.mml);
+    const fields = {
+      p_kv: p.kvTokens, p_bs: p.blockSize, p_longTh: p.longTh, p_policy: p.policy,
+      p_srfTh: p.srfTh, p_longWait: p.longMaxWaitMs, p_prefixHit: p.prefixHit,
+      p_mode: p.mode, p_rate: p.rate, p_rate_r: p.rate, p_clientC: p.clientC, p_reqnum: p.reqNum,
+      p_isl: S.cal.isl, p_osl: S.cal.oslFixed || "",
+      w_tpot: tuning.calibration.options.tpot == null ? "" : tuning.calibration.options.tpot * 1000,
+    };
+    for (const [id, value] of Object.entries(fields)) $(id).value = value;
+    $("p_chunked").checked = p.chunked;
+    $("p_prefix").checked = p.prefixCache;
+    setParFields("p", p.pParallel);
+    setParFields("d", p.dParallel);
+    $("showBase").checked = true;
+    const target = tuning.objective === "ttft" ? "TTFT" : "TPOT";
+    $("inputStatus").textContent += " · 已应用 MCP " + target + " 调优";
+    applyCalToUI();
+    runSim();
+    ganttFit();
+    renderGantt();
+  }
+
   function init() {
     bindPanel();
     bindBase();
@@ -1550,6 +1585,7 @@
     setPdMode(initial.pdMode, { silent: true });
     setSchedWaiting(true);
     loadInitialData();
+    applyInitialTuning();
     renderStatsPanel();
     let resizeTimer;
     window.addEventListener('resize', () => {
@@ -1558,5 +1594,41 @@
     });
   }
 
+  // 工作台 / MCP 远程写入参数：回填表单并同步重仿真（不经滑块步长舍入）
+  window.paeApplyParams = over => {
+    over = over || {};
+    if (!S.ds) throw new Error("当前数据组未挂载请求分布图");
+    if (over.mnbt != null) setPair('p_mnbt', 'p_mnbt_r', over.mnbt);
+    if (over.mns != null) setPair('p_mns', 'p_mns_r', over.mns);
+    if (over.mml != null) setPair('p_mml', 'p_mml_r', over.mml);
+    if (over.kvTokens != null) $('p_kv').value = over.kvTokens;
+    if (over.blockSize != null) $('p_bs').value = over.blockSize;
+    if (over.chunked != null) $('p_chunked').checked = !!over.chunked;
+    if (over.longTh != null) $('p_longTh').value = over.longTh;
+    if (over.policy) $('p_policy').value = over.policy;
+    if (over.srfTh != null) $('p_srfTh').value = over.srfTh;
+    if (over.longMaxWaitMs != null) $('p_longWait').value = over.longMaxWaitMs;
+    if (over.prefixCache != null) $('p_prefix').checked = !!over.prefixCache;
+    if (over.prefixHit != null) $('p_prefixHit').value = over.prefixHit;
+    if (over.mode) $('p_mode').value = over.mode;
+    if (over.rate != null) { $('p_rate').value = over.rate; if ($('p_rate_r')) $('p_rate_r').value = over.rate; }
+    if (over.clientC != null) $('p_clientC').value = over.clientC;
+    if (over.reqNum != null) $('p_reqnum').value = over.reqNum;
+    if (over.pdMode) setPdMode(over.pdMode, { silent: true });
+    if (over.pParallel) setParFields('p', over.pParallel);
+    if (over.dParallel) setParFields('d', over.dParallel);
+    if (over.isl != null) $('p_isl').value = over.isl;
+    if (over.osl != null) $('p_osl').value = over.osl;
+    clearTimeout(simTimer); clearTimeout(recalTimer); simTimer = null; recalTimer = null;
+    if (over.isl != null || over.osl != null) recalibrate();
+    runSim();
+    return window.paePageContext();
+  };
+
+  window.paePageContext = () => ({
+    ready: Boolean(S.sim) && !simTimer && !recalTimer, dataset: S.ds?.name,
+    params: { ...readParams(), isl: num("p_isl", 3500), osl: num("p_osl", 0) },
+    result: S.sim?.metrics,
+  });
   init();
 })();

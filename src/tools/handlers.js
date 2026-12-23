@@ -1,4 +1,5 @@
 import { getWorkbench, manageWorkbench } from "./workbench.js";
+import { getWorkbenchContext } from "../lib/workbench-context.js";
 import { handleMemoryCalculator } from "./memory-calculator.js";
 import { handleEstimateMemory, handleGetMemoryContext } from "./memory.js";
 import { handleListDataGroups } from "./groups.js";
@@ -11,6 +12,7 @@ import {
 } from "./profiling.js";
 import { handlerGetSchedulerContext, handlerGetServiceLogContext, handlerSimulateScheduler } from "./scheduler.js";
 import { handleGetSchedulerSimulator } from "./scheduler-simulator.js";
+import { handleOptimizeScheduler } from "./scheduler-tuning.js";
 import { handleGetWorkloadAnalyzer } from "./workload-analyzer.js";
 import { handleGetUsageGuide } from "./usage-guide.js";
 import { handlerGetHostContext } from "./host.js";
@@ -24,6 +26,7 @@ import {
 
 export const HANDLERS = {
   get_workbench: getWorkbench,
+  get_workbench_context: getWorkbenchContext,
   manage_workbench: manageWorkbench,
   list_data_groups: handleListDataGroups,
   get_model_structure: handleGetModelStructure,
@@ -50,6 +53,7 @@ export const HANDLERS = {
   get_scheduler_simulator: handleGetSchedulerSimulator,
   get_scheduler_context: handlerGetSchedulerContext,
   simulate_scheduler: handlerSimulateScheduler,
+  optimize_scheduler: handleOptimizeScheduler,
   get_host_context: handlerGetHostContext,
   get_host_analyzer: handleGetHostAnalyzer,
   search_community_prs: handleSearchCommunityPrs,
